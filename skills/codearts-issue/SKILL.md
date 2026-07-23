@@ -35,6 +35,11 @@ CodeArts ProjectMan 工作项（IPD）管理。**所有命令均使用 `config.j
 # 最简
 codearts-cli issue list --issue-type Bug
 
+# 按模块名过滤（自动解析成模块 id，无需手写 filter）
+codearts-cli issue list --issue-type Bug --module 数据管理
+# 叶子名重复时用「父/子」全路径消歧
+codearts-cli issue list --issue-type Bug --module 数据平台/数据管理
+
 # 查"我名下的 Bug"（assignee = config 中的 userId）
 codearts-cli issue list --issue-type Bug \
   --filter "[{\"assignee\":{\"values\":[\"$(codearts-cli config show | jq -r .userId)\"],\"operator\":\"||\"}}]"
@@ -64,6 +69,7 @@ codearts-cli issue list --issue-type Task \
 | `assignee` | 处理人 user_id |
 | `status` | 状态 |
 | `priority` | 优先级（中 / 高 / 低） |
+| `module` | 模块 id（用 `--module <名字>` 可免手写，自动解析）|
 | `descendants.<field>` | 同名字段的树形下钻版；一般场景用裸字段即可 |
 | `c<19-digit-id>` | 项目级自定义字段；直接用 `code` 作字段名（见「Task 任务类型字段」） |
 
@@ -72,6 +78,7 @@ codearts-cli issue list --issue-type Task \
 | Flag | 说明 |
 | --- | --- |
 | `--issue-type`（必填） | 逗号分隔的类型列表 |
+| `--module` | 按模块名/「父/子」路径过滤，自动解析成 id（`--dry-run` 时不解析）|
 | `--filter` / `--filter-file` | JSON 数组过滤条件（格式见上） |
 | `--filter-mode` | `AND_OR`（默认）/ `OR_AND` |
 | `--page-no` / `--page-size` | 分页（0 = API 默认） |
