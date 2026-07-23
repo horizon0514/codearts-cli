@@ -15,6 +15,14 @@ import (
 	"github.com/horizon0514/codearts-cli/internal/output"
 )
 
+// iamConsoleURL builds the Huawei Cloud IAM console link for the given
+// region and page fragment (e.g. "accessKey", "apiCredential"), so the
+// printed "where to get your credentials" hints open the region the user
+// is configuring rather than a hardcoded one.
+func iamConsoleURL(region, fragment string) string {
+	return "https://console.huaweicloud.com/iam/?locale=zh-cn&agencyId=c6a86f92b833415fa2833b5762c6f5b0&region=" + region + "#/mine/" + fragment
+}
+
 func newConfigCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
@@ -146,8 +154,14 @@ func runConfigInit(cmd *cobra.Command, o *configInitOpts) error {
 			return errors.New("--ak is required when stdin is not a terminal")
 		}
 		if existing.AK == "" {
+			// The region prompt runs later, so use the best-known region
+			// so far: an existing config's region, else the flag/default.
+			linkRegion := region
+			if existing.Region != "" {
+				linkRegion = existing.Region
+			}
 			fmt.Fprintln(cmd.ErrOrStderr(), "Create an access key at:")
-			fmt.Fprintln(cmd.ErrOrStderr(), "  https://console.huaweicloud.com/iam/?locale=zh-cn&agencyId=c6a86f92b833415fa2833b5762c6f5b0&region=cn-south-1#/mine/accessKey")
+			fmt.Fprintln(cmd.ErrOrStderr(), "  "+iamConsoleURL(linkRegion, "accessKey"))
 		}
 		def := existing.AK
 		v, err := promptLine(cmd, reader, "Access Key (AK)", def, false)
@@ -216,7 +230,7 @@ func runConfigInit(cmd *cobra.Command, o *configInitOpts) error {
 		}
 		if existing.UserID == "" {
 			fmt.Fprintln(cmd.ErrOrStderr(), "Copy your IAM User ID from:")
-			fmt.Fprintln(cmd.ErrOrStderr(), "  https://console.huaweicloud.com/iam/?locale=zh-cn&agencyId=c6a86f92b833415fa2833b5762c6f5b0&region=cn-south-1#/mine/apiCredential")
+			fmt.Fprintln(cmd.ErrOrStderr(), "  "+iamConsoleURL(region, "apiCredential"))
 		}
 		v, err := promptLine(cmd, reader, "User ID (IAM user_id, 32-char UUID; blank to skip)", def, true)
 		if err != nil {

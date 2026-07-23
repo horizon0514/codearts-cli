@@ -57,6 +57,26 @@ func (c *Client) ListIpdProjectIssues(ctx context.Context, projectID, issueType 
 	return out, nil
 }
 
+// ----- ListModules -----
+//
+// Endpoint: GET /v1/ipdprojectservice/projects/{project_id}/modules/tree
+//
+// Returns the project's module tree under result.modules[*], each node
+// carrying id / display_value and a nested child_modules[*]. Used to
+// resolve a human module name to the id expected by the issue `module`
+// filter.
+func (c *Client) ListModules(ctx context.Context, projectID string) (map[string]interface{}, error) {
+	if projectID == "" {
+		return nil, fmt.Errorf("projectID is required")
+	}
+	path := fmt.Sprintf("/v1/ipdprojectservice/projects/%s/modules/tree", projectID)
+	out := map[string]interface{}{}
+	if err := c.Do(ctx, "GET", c.ProjectManEndpoint(), path, nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ----- ShowIssueDetail -----
 //
 // Reference: https://support.huaweicloud.com/api-projectman/ShowIssueDetail.html

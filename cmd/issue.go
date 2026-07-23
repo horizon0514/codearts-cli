@@ -293,8 +293,66 @@ func runIssueMembers(cmd *cobra.Command, o *issueMembersOpts) error {
 
 // ----------------------- issue list -----------------------
 
+// moduleNode mirrors the nodes of the modules/tree response used by
+// ResolveModuleID. Only the fields needed for name→id resolution are kept.
+type moduleNode struct {
+	ID           string       `json:"id"`
+	DisplayValue string       `json:"display_value"`
+	ChildModules []moduleNode `json:"child_modules"`
+}
+
+// ResolveModuleID walks a modules/tree response (as returned by
+// client.ListModules) and returns the id of the module matching name.
+// A node matches when name equals either its leaf display_value or its
+// full "parent/child" path. Zero matches lists the available modules;
+// multiple matches asks the caller to disambiguate with a full path.
+func ResolveModuleID(tree map[string]interface{}, name string) (string, error) {
+	result, _ := tree["result"].(map[string]interface{})
+	if result == nil {
+		return "", fmt.Errorf("unexpected modules response: missing result")
+	}
+	raw, _ := json.Marshal(result["modules"])
+	var roots []moduleNode
+	if err := json.Unmarshal(raw, &roots); err != nil {
+		return "", fmt.Errorf("parse modules tree: %w", err)
+	}
+
+	type match struct{ path, id string }
+	var matches []match
+	var allPaths []string
+	var walk func(nodes []moduleNode, prefix string)
+	walk = func(nodes []moduleNode, prefix string) {
+		for _, n := range nodes {
+			path := n.DisplayValue
+			if prefix != "" {
+				path = prefix + "/" + n.DisplayValue
+			}
+			allPaths = append(allPaths, path)
+			if n.DisplayValue == name || path == name {
+				matches = append(matches, match{path, n.ID})
+			}
+			walk(n.ChildModules, path)
+		}
+	}
+	walk(roots, "")
+
+	switch len(matches) {
+	case 1:
+		return matches[0].id, nil
+	case 0:
+		return "", fmt.Errorf("module %q not found. Available modules:\n  %s", name, strings.Join(allPaths, "\n  "))
+	default:
+		paths := make([]string, len(matches))
+		for i, m := range matches {
+			paths[i] = m.path
+		}
+		return "", fmt.Errorf("module %q is ambiguous (%d matches); pass the full path instead:\n  %s", name, len(matches), strings.Join(paths, "\n  "))
+	}
+}
+
 type issueListOpts struct {
 	issueType  string
+	module     string
 	filterJSON string
 	filterFile string
 	filterMode string
@@ -318,6 +376,11 @@ Valid types depend on project kind:
   - Independent Software: RR,SF,IR,US,Task,Bug
   - Cloud Services: RR,Epic,FE,US,Task,Bug
 
+--module filters by module name (e.g. --module 数据管理); the name is
+resolved to its id via the project's module tree and added to the filter
+(skipped under --dry-run). Use the full "parent/child" path if a leaf
+name is ambiguous.
+
 Filter schema (Huawei IPD API): array of {"<field>": {"values":[...], "operator":"||"}}.
   operator: "||" (OR, default) | "!" (NOT) | "=" | "<>" | "<" | ">"
   example: filter my own bugs →
@@ -329,6 +392,7 @@ API reference: https://support.huaweicloud.com/api-projectman/ListIpdProjectIssu
 		},
 	}
 	cmd.Flags().StringVar(&o.issueType, "issue-type", "", "(required) issue type(s), comma-separated")
+	cmd.Flags().StringVar(&o.module, "module", "", "Filter by module name or parent/child path (resolved to id)")
 	cmd.Flags().StringVar(&o.filterJSON, "filter", "", "JSON array of filter conditions")
 	cmd.Flags().StringVar(&o.filterFile, "filter-file", "", "Path to a JSON file containing the filter array")
 	cmd.Flags().StringVar(&o.filterMode, "filter-mode", "", "AND_OR (default) or OR_AND")
@@ -374,19 +438,42 @@ func runIssueList(cmd *cobra.Command, o *issueListOpts) error {
 	}
 
 	if o.dryRun {
-		output.DryRunf(cmd.ErrOrStderr(), "request preview (not sent)")
-		output.PrintJSON(cmd.OutOrStdout(), map[string]interface{}{
+		preview := map[string]interface{}{
 			"method":     "POST",
 			"path":       fmt.Sprintf("/v1/ipdprojectservice/projects/%s/issues/query", projectID),
 			"project_id": projectID,
 			"query":      map[string]string{"issue_type": o.issueType},
 			"body":       body,
-		})
+		}
+		// --module needs a modules/tree lookup to resolve its id, which we
+		// skip under --dry-run (no request sent); just note the pending
+		// resolution instead.
+		if o.module != "" {
+			preview["module_filter"] = o.module + " (resolved to a module id at run time)"
+		}
+		output.DryRunf(cmd.ErrOrStderr(), "request preview (not sent)")
+		output.PrintJSON(cmd.OutOrStdout(), preview)
 		return nil
 	}
+
 	cli, err := client.New(cfg)
 	if err != nil {
 		return err
+	}
+	// --module: resolve the name to its id (one modules/tree lookup) and
+	// append it as a filter condition before querying.
+	if o.module != "" {
+		tree, err := cli.ListModules(context.Background(), projectID)
+		if err != nil {
+			return err
+		}
+		moduleID, err := ResolveModuleID(tree, o.module)
+		if err != nil {
+			return err
+		}
+		body.Filter = append(body.Filter, map[string]interface{}{
+			"module": map[string]interface{}{"values": []string{moduleID}, "operator": "||"},
+		})
 	}
 	resp, err := cli.ListIpdProjectIssues(context.Background(), projectID, o.issueType, body)
 	if err != nil {
