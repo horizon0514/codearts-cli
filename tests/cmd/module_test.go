@@ -1,6 +1,7 @@
 package cmd_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -33,18 +34,30 @@ func tree() map[string]interface{} {
 	}
 }
 
-func TestResolveModuleID_UniqueLeaf(t *testing.T) {
-	got, err := cmd.ResolveModuleID(tree(), "工作流")
+func TestResolveModuleIDs_UniqueLeaf(t *testing.T) {
+	got, err := cmd.ResolveModuleIDs(tree(), "工作流")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "12" {
-		t.Errorf("got %q, want 12", got)
+	if want := []string{"12"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
-func TestResolveModuleID_Ambiguous(t *testing.T) {
-	_, err := cmd.ResolveModuleID(tree(), "数据管理")
+func TestResolveModuleIDs_Subtree(t *testing.T) {
+	// 数据平台 has children 数据管理(11) and 工作流(12): matching the parent
+	// must return the parent id plus every descendant id.
+	got, err := cmd.ResolveModuleIDs(tree(), "数据平台")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := []string{"1", "11", "12"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestResolveModuleIDs_Ambiguous(t *testing.T) {
+	_, err := cmd.ResolveModuleIDs(tree(), "数据管理")
 	if err == nil {
 		t.Fatal("expected ambiguity error")
 	}
@@ -53,18 +66,18 @@ func TestResolveModuleID_Ambiguous(t *testing.T) {
 	}
 }
 
-func TestResolveModuleID_DisambiguateByPath(t *testing.T) {
-	got, err := cmd.ResolveModuleID(tree(), "算法平台/数据管理")
+func TestResolveModuleIDs_DisambiguateByPath(t *testing.T) {
+	got, err := cmd.ResolveModuleIDs(tree(), "算法平台/数据管理")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "21" {
-		t.Errorf("got %q, want 21", got)
+	if want := []string{"21"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
-func TestResolveModuleID_NotFound(t *testing.T) {
-	_, err := cmd.ResolveModuleID(tree(), "不存在")
+func TestResolveModuleIDs_NotFound(t *testing.T) {
+	_, err := cmd.ResolveModuleIDs(tree(), "不存在")
 	if err == nil {
 		t.Fatal("expected not-found error")
 	}

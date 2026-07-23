@@ -35,7 +35,7 @@ CodeArts ProjectMan 工作项（IPD）管理。**所有命令均使用 `config.j
 # 最简
 codearts-cli issue list --issue-type Bug
 
-# 按模块名过滤（自动解析成模块 id，无需手写 filter）
+# 按模块名过滤（自动解析成模块 id，含所有子模块，跟 Web UI 一致）
 codearts-cli issue list --issue-type Bug --module 数据管理
 # 叶子名重复时用「父/子」全路径消歧
 codearts-cli issue list --issue-type Bug --module 数据平台/数据管理
@@ -78,12 +78,15 @@ codearts-cli issue list --issue-type Task \
 | Flag | 说明 |
 | --- | --- |
 | `--issue-type`（必填） | 逗号分隔的类型列表 |
-| `--module` | 按模块名/「父/子」路径过滤，自动解析成 id（`--dry-run` 时不解析）|
+| `--module` | 按模块名/「父/子」路径过滤，自动解析成模块**及其所有子模块**的 id（`--dry-run` 时不解析）|
 | `--filter` / `--filter-file` | JSON 数组过滤条件（格式见上） |
 | `--filter-mode` | `AND_OR`（默认）/ `OR_AND` |
 | `--page-no` / `--page-size` | 分页（0 = API 默认） |
 | `--sort-field` / `--sort-asc` | 排序字段与方向 |
 | `--dry-run` | 预览请求 |
+
+> ⚠️ **子需求（如 US）查不到**：某些项目里 US（用户故事）等是挂在 IR 下的**子项**，`issue list --issue-type US` 返回 0（甚至 `IR,US` 也不含 US）。它们只作为父 IR 的 `child_issues` 字段返回——查父 IR 再看 `.child_issues[]`，不能按顶层类型直接列。
+> ⚠️ **混类型 + module 会归零**：多类型查询里只要混进一个不带 module 字段的类型（如 RR 原始需求），整个查询返回 0。按模块查请只带支持 module 的类型。
 
 ### issue show
 
