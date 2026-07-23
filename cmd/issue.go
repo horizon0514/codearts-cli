@@ -294,30 +294,44 @@ func runIssueMembers(cmd *cobra.Command, o *issueMembersOpts) error {
 // ----------------------- issue list -----------------------
 
 // moduleNode mirrors the nodes of the modules/tree response used by
-// ResolveModuleID. Only the fields needed for name→id resolution are kept.
+// ResolveModuleIDs. Only the fields needed for name→id resolution are kept.
 type moduleNode struct {
 	ID           string       `json:"id"`
 	DisplayValue string       `json:"display_value"`
 	ChildModules []moduleNode `json:"child_modules"`
 }
 
-// ResolveModuleID walks a modules/tree response (as returned by
-// client.ListModules) and returns the id of the module matching name.
-// A node matches when name equals either its leaf display_value or its
-// full "parent/child" path. Zero matches lists the available modules;
-// multiple matches asks the caller to disambiguate with a full path.
-func ResolveModuleID(tree map[string]interface{}, name string) (string, error) {
+// subtreeIDs returns this node's id plus every descendant's id (DFS).
+func (n moduleNode) subtreeIDs() []string {
+	ids := []string{n.ID}
+	for _, c := range n.ChildModules {
+		ids = append(ids, c.subtreeIDs()...)
+	}
+	return ids
+}
+
+// ResolveModuleIDs walks a modules/tree response (as returned by
+// client.ListModules) and returns the id of the module matching name plus
+// every descendant id, so filtering matches the whole subtree the way the
+// web UI does (items tagged to a child module still match the parent). A
+// node matches when name equals either its leaf display_value or its full
+// "parent/child" path. Zero matches lists the available modules; multiple
+// matches asks the caller to disambiguate with a full path.
+func ResolveModuleIDs(tree map[string]interface{}, name string) ([]string, error) {
 	result, _ := tree["result"].(map[string]interface{})
 	if result == nil {
-		return "", fmt.Errorf("unexpected modules response: missing result")
+		return nil, fmt.Errorf("unexpected modules response: missing result")
 	}
 	raw, _ := json.Marshal(result["modules"])
 	var roots []moduleNode
 	if err := json.Unmarshal(raw, &roots); err != nil {
-		return "", fmt.Errorf("parse modules tree: %w", err)
+		return nil, fmt.Errorf("parse modules tree: %w", err)
 	}
 
-	type match struct{ path, id string }
+	type match struct {
+		path string
+		node moduleNode
+	}
 	var matches []match
 	var allPaths []string
 	var walk func(nodes []moduleNode, prefix string)
@@ -329,7 +343,7 @@ func ResolveModuleID(tree map[string]interface{}, name string) (string, error) {
 			}
 			allPaths = append(allPaths, path)
 			if n.DisplayValue == name || path == name {
-				matches = append(matches, match{path, n.ID})
+				matches = append(matches, match{path, n})
 			}
 			walk(n.ChildModules, path)
 		}
@@ -338,15 +352,15 @@ func ResolveModuleID(tree map[string]interface{}, name string) (string, error) {
 
 	switch len(matches) {
 	case 1:
-		return matches[0].id, nil
+		return matches[0].node.subtreeIDs(), nil
 	case 0:
-		return "", fmt.Errorf("module %q not found. Available modules:\n  %s", name, strings.Join(allPaths, "\n  "))
+		return nil, fmt.Errorf("module %q not found. Available modules:\n  %s", name, strings.Join(allPaths, "\n  "))
 	default:
 		paths := make([]string, len(matches))
 		for i, m := range matches {
 			paths[i] = m.path
 		}
-		return "", fmt.Errorf("module %q is ambiguous (%d matches); pass the full path instead:\n  %s", name, len(matches), strings.Join(paths, "\n  "))
+		return nil, fmt.Errorf("module %q is ambiguous (%d matches); pass the full path instead:\n  %s", name, len(matches), strings.Join(paths, "\n  "))
 	}
 }
 
@@ -377,9 +391,10 @@ Valid types depend on project kind:
   - Cloud Services: RR,Epic,FE,US,Task,Bug
 
 --module filters by module name (e.g. --module 数据管理); the name is
-resolved to its id via the project's module tree and added to the filter
-(skipped under --dry-run). Use the full "parent/child" path if a leaf
-name is ambiguous.
+resolved via the project's module tree to that module *and all its
+submodules* (matching the web UI), then added to the filter (skipped
+under --dry-run). Use the full "parent/child" path if a leaf name is
+ambiguous.
 
 Filter schema (Huawei IPD API): array of {"<field>": {"values":[...], "operator":"||"}}.
   operator: "||" (OR, default) | "!" (NOT) | "=" | "<>" | "<" | ">"
@@ -392,7 +407,7 @@ API reference: https://support.huaweicloud.com/api-projectman/ListIpdProjectIssu
 		},
 	}
 	cmd.Flags().StringVar(&o.issueType, "issue-type", "", "(required) issue type(s), comma-separated")
-	cmd.Flags().StringVar(&o.module, "module", "", "Filter by module name or parent/child path (resolved to id)")
+	cmd.Flags().StringVar(&o.module, "module", "", "Filter by module name or parent/child path (includes submodules)")
 	cmd.Flags().StringVar(&o.filterJSON, "filter", "", "JSON array of filter conditions")
 	cmd.Flags().StringVar(&o.filterFile, "filter-file", "", "Path to a JSON file containing the filter array")
 	cmd.Flags().StringVar(&o.filterMode, "filter-mode", "", "AND_OR (default) or OR_AND")
@@ -467,12 +482,12 @@ func runIssueList(cmd *cobra.Command, o *issueListOpts) error {
 		if err != nil {
 			return err
 		}
-		moduleID, err := ResolveModuleID(tree, o.module)
+		moduleIDs, err := ResolveModuleIDs(tree, o.module)
 		if err != nil {
 			return err
 		}
 		body.Filter = append(body.Filter, map[string]interface{}{
-			"module": map[string]interface{}{"values": []string{moduleID}, "operator": "||"},
+			"module": map[string]interface{}{"values": moduleIDs, "operator": "||"},
 		})
 	}
 	resp, err := cli.ListIpdProjectIssues(context.Background(), projectID, o.issueType, body)
