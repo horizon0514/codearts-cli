@@ -53,6 +53,20 @@ type Config struct {
 	// but required for write APIs that default assignee/author to the caller
 	// (e.g. CreateIpdProjectIssue's `assignee` field).
 	UserID string `json:"userId,omitempty"`
+	// Repos caches the resolution of a git remote URL to its CodeArts repo
+	// coordinates, keyed by the normalized remote URL (see NormalizeRemote).
+	// It lets repo commands run flag-free inside a repo working tree: the
+	// current directory's remote is looked up here, and populated on first
+	// use. Region/ProjectID are also parseable from the URL; RepoID is the
+	// numeric id that only a repo-list lookup can supply.
+	Repos map[string]*RepoRef `json:"repos,omitempty"`
+}
+
+// RepoRef is a cached mapping from a git remote to its CodeArts repository.
+type RepoRef struct {
+	ProjectID string `json:"projectId"`
+	RepoID    int    `json:"repoId"`
+	Region    string `json:"region,omitempty"`
 }
 
 // Validate ensures required credentials are present. Errors include
