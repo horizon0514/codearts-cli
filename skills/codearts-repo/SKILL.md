@@ -13,44 +13,35 @@ metadata:
 
 **CRITICAL — 开始前 MUST 先用 Read 工具读取 [`../codearts-shared/SKILL.md`](../codearts-shared/SKILL.md) 了解配置与认证。**
 
-CodeArts 代码托管模块。`--project-id` 在所有 repo 命令中是**必填**的（不从 config 兜底）。
+CodeArts 代码托管模块。
 
-### 从 git remote 自动提取 project-id
+### 免参数：在 repo 目录下自动定位
 
-当用户在一个 CodeArts Repo 克隆的仓库目录下操作时，可以从 `git remote -v` 的 URL 中提取 project-id，避免手动输入：
-
-```
-git@codehub-cn-south-1.devcloud.huaweicloud.com:759278abbfb14b098eeddc548741f38b/nest-app-agent.git
-                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-                                                 这就是 project-id
-```
-
-**提取方式**（Agent 应自动执行）：
+**在一个 CodeArts Repo 克隆的仓库目录下操作时，`--project-id` 和 `<repository_id>` 都可省略**——CLI 会读取 `git remote get-url origin`，从 URL 里解析出 region + project-id，再查一次（并缓存到全局 config 的 `repos` 映射）得到数字 repo-id。之后同一 repo 直接读缓存。
 
 ```bash
-PROJECT_ID=$(git remote -v | grep codehub | head -1 | sed 's/.*:\([a-f0-9]\{32\}\)\/.*/\1/')
+# 在 repo 工作目录里，全部免参数：
+codearts-cli repo mr list
+codearts-cli repo mr show <mr_iid>
+codearts-cli repo member list
 ```
 
-HTTPS 格式同理：
-
-```
-https://codehub-cn-south-1.devcloud.huaweicloud.com/759278abbfb14b098eeddc548741f38b/nest-app-agent.git
-```
-
-```bash
-PROJECT_ID=$(git remote -v | grep codehub | head -1 | grep -oE '[a-f0-9]{32}' | head -1)
-```
-
-提取后直接传给 `--project-id $PROJECT_ID`。如果 `git remote -v` 中没有 `codehub` 的 URL，则需要用户手动提供。
+- CodeArts remote URL 形如 `git@codehub.devcloud.<region>.huaweicloud.com:<projectId>/<group>/<repo>.git`（ssh）或 `https://.../<projectId>/<group>/<repo>.git`（https）。
+- URL 里的 **region** 也会被采用来签名，所以跨 region 的多个 repo 无需改 config 就能操作。
+- 不在 CodeArts repo 目录、或想指定别的 repo 时，仍可显式传 `--project-id <uuid>` / `<repository_id>`（显式值优先）。
+- 缓存过期（repo 删除重建导致 id 变）时，删掉 `~/.codearts-cli/config.json` 里对应 `repos` 条目重新解析即可。
 
 ## 命令
 
 ### repo list
 
-查询项目下的仓库列表。`--project-id` 必填（可从 `git remote -v` 自动提取）。
+查询项目下的仓库列表。`--project-id` 可省略（在 repo 目录下自动从 git remote 推导）。
 
 ```bash
-# 列出所有仓库
+# 在 repo 目录里免参数
+codearts-cli repo list
+
+# 或显式指定项目
 codearts-cli repo list --project-id <project_uuid>
 
 # 按名称搜索
@@ -64,7 +55,7 @@ codearts-cli repo list --project-id <project_uuid> --page-index 2 --page-size 10
 
 | Flag | 说明 |
 | --- | --- |
-| `--project-id`（必填） | 项目 UUID（从 `git remote -v` 提取或手动传入） |
+| `--project-id` | 项目 UUID（省略时从 cwd git remote 推导） |
 | `--search` | 按仓库名或创建人名搜索 |
 | `--page-index` | 页码（1-based，0 = 默认第 1 页） |
 | `--page-size` | 每页条数（1-100，默认 20） |
@@ -76,7 +67,7 @@ codearts-cli repo list --project-id <project_uuid> --page-index 2 --page-size 10
 
 ## 重要：repository_id 是整数
 
-所有 repo 命令的 `<repository_id>` 必须是**正整数**（如 `8147520`），**不是** 32 位 UUID。
+`<repository_id>` 在 repo 目录下可省略（自动解析，见上）。**显式传入时**必须是**正整数**（如 `8147520`），**不是** 32 位 UUID。
 
 - UUID 格式（如 `759278abbfb14b098eeddc548741f38b`）是 **project_id**，不是 repo_id
 - 获取 repo_id：运行 `codearts-cli repo list --project-id <proj>`，或 CodeArts Repo 控制台 → 仓库设置 → 仓库 ID（数字）

@@ -54,6 +54,7 @@ func newRepoMemberCmd() *cobra.Command {
 }
 
 type memberListOpts struct {
+	repoArg    string
 	repoID     int
 	search     string
 	offset     int
@@ -70,8 +71,10 @@ func newRepoMemberListCmd() *cobra.Command {
 		Short: "List members of a repository (ListMembers API)",
 		Long: `List members of a CodeArts repository.
 
-<repository_id> is the numeric repository ID (int), not a UUID. Get it
-from ` + "`codearts-cli repo list --project-id <proj>`" + `.
+<repository_id> is the numeric repository ID (int), not a UUID. Omit it
+to resolve the repo from the current directory's git remote (cached in
+the global config after the first lookup); or get it from
+` + "`codearts-cli repo list --project-id <proj>`" + `.
 
 Returned fields include user_id, user_name, user_nick_name, tenant_name,
 repository_role_name, and service_license_status (0=stopped, 1=active).
@@ -97,13 +100,11 @@ EXAMPLES:
     codearts-cli repo member list 8147520 --permission code --action push
 
 API reference: https://support.huaweicloud.com/api-codeartsrepo/ListMembers.html`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			v, err := ParseRepoID(args[0])
-			if err != nil {
-				return err
+			if len(args) == 1 {
+				o.repoArg = args[0]
 			}
-			o.repoID = v
 			return runRepoMemberList(cmd, o)
 		},
 	}
@@ -122,6 +123,9 @@ func runRepoMemberList(cmd *cobra.Command, o *memberListOpts) error {
 		return err
 	}
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if o.repoID, err = resolveRepoID(cfg, o.repoArg); err != nil {
 		return err
 	}
 	if (o.action != "") && (o.permission == "") {
@@ -188,7 +192,8 @@ func newRepoListCmd() *cobra.Command {
 		Short: "List repositories in a project (ShowAllRepositoryByTwoProjectId)",
 		Long: `List repositories in a CodeArts project.
 
---project-id is required (32-char project UUID).
+--project-id is the 32-char project UUID. Omit it to derive the project
+from the current directory's git remote.
 
 The response includes each repo's numeric repository_id — use that for
 the repo mr (list/show/create/comment) commands.
@@ -208,7 +213,7 @@ API reference: https://support.huaweicloud.com/api-codeartsrepo/ShowAllRepositor
 			return runRepoList(cmd, o)
 		},
 	}
-	cmd.Flags().StringVar(&o.projectID, "project-id", "", "(required) CodeArts project UUID (extract from git remote URL)")
+	cmd.Flags().StringVar(&o.projectID, "project-id", "", "CodeArts project UUID (default: derived from the cwd git remote)")
 	cmd.Flags().IntVar(&o.pageIndex, "page-index", 0, "Page number (1-based, 0 = API default)")
 	cmd.Flags().IntVar(&o.pageSize, "page-size", 0, "Results per page (1-100, 0 = API default 20)")
 	cmd.Flags().StringVar(&o.search, "search", "", "Search by repo name or creator name")
@@ -224,9 +229,9 @@ func runRepoList(cmd *cobra.Command, o *repoListOpts) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	projectID := o.projectID
-	if projectID == "" {
-		return fmt.Errorf("--project-id is required for repo commands")
+	projectID, err := resolveProjectID(cfg, o.projectID)
+	if err != nil {
+		return err
 	}
 	if o.dryRun {
 		output.DryRunf(cmd.ErrOrStderr(), "request preview (not sent)")
@@ -275,6 +280,7 @@ func newRepoMRCmd() *cobra.Command {
 // ----------------------- repo mr list -----------------------
 
 type mrListOpts struct {
+	repoArg      string
 	repoID       int
 	state        string
 	search       string
@@ -295,10 +301,14 @@ func newRepoMRListCmd() *cobra.Command {
 		Short: "List merge requests of a repository (ListRepositoryMergeRequests)",
 		Long: `List the merge requests of a repository.
 
-<repository_id> is the numeric repository ID (int), not a UUID. The returned
-"iid" is what the per-MR commands (repo mr show / repo mr comment) expect.
+<repository_id> is the numeric repository ID (int), not a UUID. Omit it to
+resolve the repo from the current directory's git remote. The returned "iid"
+is what the per-MR commands (repo mr show / repo mr comment) expect.
 
-Simplest usage:
+Simplest usage (inside a CodeArts repo working tree):
+    codearts-cli repo mr list
+
+    # or with an explicit id
     codearts-cli repo mr list 12345
 
 Filter / paginate:
@@ -306,13 +316,11 @@ Filter / paginate:
       --state opened --target main --sort desc --limit 50
 
 API reference: https://support.huaweicloud.com/api-codeartsrepo/ListRepositoryMergeRequests.html`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			v, err := ParseRepoID(args[0])
-			if err != nil {
-				return err
+			if len(args) == 1 {
+				o.repoArg = args[0]
 			}
-			o.repoID = v
 			return runMRList(cmd, o)
 		},
 	}
@@ -335,6 +343,9 @@ func runMRList(cmd *cobra.Command, o *mrListOpts) error {
 		return err
 	}
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if o.repoID, err = resolveRepoID(cfg, o.repoArg); err != nil {
 		return err
 	}
 
@@ -403,30 +414,32 @@ func runMRList(cmd *cobra.Command, o *mrListOpts) error {
 func newRepoMRShowCmd() *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "show <repository_id> <merge_request_iid>",
+		Use:   "show [repository_id] <merge_request_iid>",
 		Short: "Show a merge request's detail (ShowMergeRequestDetail)",
 		Long: `Show the detail of a single merge request.
 
-<repository_id> and <merge_request_iid> are both integers (numeric IDs).
+<merge_request_iid> is a positive integer. [repository_id] is optional —
+omit it to resolve the repo from the current directory's git remote.
 
-    codearts-cli repo mr show 12345 7
+    codearts-cli repo mr show 7            # inside a repo working tree
+    codearts-cli repo mr show 12345 7      # explicit repo id
 
 API reference: https://support.huaweicloud.com/api-codeartsrepo/ShowMergeRequestDetail.html`,
-		Args: cobra.ExactArgs(2),
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repoID, err := ParseRepoID(args[0])
+			repoArg, iid, err := splitRepoIIDArgs(args)
 			if err != nil {
 				return err
-			}
-			iid, err := strconv.Atoi(args[1])
-			if err != nil || iid <= 0 {
-				return fmt.Errorf("merge_request_iid must be a positive integer, got %q", args[1])
 			}
 			cfg, err := core.Load()
 			if err != nil {
 				return err
 			}
 			if err := cfg.Validate(); err != nil {
+				return err
+			}
+			repoID, err := resolveRepoID(cfg, repoArg)
+			if err != nil {
 				return err
 			}
 			if dryRun {
@@ -470,6 +483,7 @@ func newRepoMRCommentCmd() *cobra.Command {
 // ----------------------- repo mr create -----------------------
 
 type mrCreateOpts struct {
+	repoArg              string
 	repoID               int
 	title                string
 	sourceBranch         string
@@ -494,14 +508,15 @@ type mrCreateOpts struct {
 func newRepoMRCreateCmd() *cobra.Command {
 	o := &mrCreateOpts{}
 	cmd := &cobra.Command{
-		Use:   "create <repository_id>",
+		Use:   "create [repository_id]",
 		Short: "Create a merge request (CreateMergeRequest API)",
 		Long: `Create a merge request on a repository.
 
-<repository_id> is the numeric repository ID (int), not a UUID.
+[repository_id] is optional — omit it to resolve the repo from the
+current directory's git remote.
 
-Minimum:
-    codearts-cli repo mr create 12345 \
+Minimum (inside a repo working tree):
+    codearts-cli repo mr create \
       --title "feat: my change" \
       --source feat/x --target main
 
@@ -517,13 +532,11 @@ Or pass the whole JSON body:
     codearts-cli repo mr create 12345 --body-file mr.json
 
 API reference: https://support.huaweicloud.com/api-codeartsrepo/CreateMergeRequest.html`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			v, err := ParseRepoID(args[0])
-			if err != nil {
-				return err
+			if len(args) == 1 {
+				o.repoArg = args[0]
 			}
-			o.repoID = v
 			return runMRCreate(cmd, o)
 		},
 	}
@@ -554,6 +567,9 @@ func runMRCreate(cmd *cobra.Command, o *mrCreateOpts) error {
 		return err
 	}
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if o.repoID, err = resolveRepoID(cfg, o.repoArg); err != nil {
 		return err
 	}
 
@@ -627,47 +643,45 @@ func runMRCreate(cmd *cobra.Command, o *mrCreateOpts) error {
 // ----------------------- repo mr comment -----------------------
 
 type mrCommentOpts struct {
-	repoID       int
-	mrIID        int
-	body         string
-	severity     string
-	assigneeID   string
-	categories   string
-	modules      string
-	proposerID   string
-	lineTypes    string
-	bodyFile     string
-	bodyJSON     string
-	dryRun       bool
+	repoArg    string
+	repoID     int
+	mrIID      int
+	body       string
+	severity   string
+	assigneeID string
+	categories string
+	modules    string
+	proposerID string
+	lineTypes  string
+	bodyFile   string
+	bodyJSON   string
+	dryRun     bool
 }
 
 func newRepoMRCommentAddCmd() *cobra.Command {
 	o := &mrCommentOpts{}
 	cmd := &cobra.Command{
-		Use:   "add <repository_id> <merge_request_iid>",
+		Use:   "add [repository_id] <merge_request_iid>",
 		Short: "Post a review discussion on a merge request (CreateMergeRequestDiscussion)",
 		Long: `Create a merge-request discussion (i.e. a code review comment).
 
-<repository_id> and <merge_request_iid> are both integers (numeric IDs).
+<merge_request_iid> is a positive integer. [repository_id] is optional —
+omit it to resolve the repo from the current directory's git remote.
 
 Simplest usage:
-    codearts-cli repo mr comment add 12345 7 --body "Please add a unit test here"
+    codearts-cli repo mr comment add 7 --body "Please add a unit test here"
 
 For line-level comments or richer review metadata (position, review_categories,
 etc.), pass --body-file with the full JSON.
 
 API reference: https://support.huaweicloud.com/api-codeartsrepo/CreateMergeRequestDiscussion.html`,
-		Args: cobra.ExactArgs(2),
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			v, err := ParseRepoID(args[0])
+			repoArg, iid, err := splitRepoIIDArgs(args)
 			if err != nil {
 				return err
 			}
-			o.repoID = v
-			iid, err := strconv.Atoi(args[1])
-			if err != nil || iid <= 0 {
-				return fmt.Errorf("merge_request_iid must be a positive integer, got %q", args[1])
-			}
+			o.repoArg = repoArg
 			o.mrIID = iid
 			return runMRComment(cmd, o)
 		},
@@ -691,6 +705,9 @@ func runMRComment(cmd *cobra.Command, o *mrCommentOpts) error {
 		return err
 	}
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if o.repoID, err = resolveRepoID(cfg, o.repoArg); err != nil {
 		return err
 	}
 
@@ -747,6 +764,7 @@ func runMRComment(cmd *cobra.Command, o *mrCommentOpts) error {
 // ----------------------- repo mr comment list -----------------------
 
 type mrCommentListOpts struct {
+	repoArg    string
 	repoID     int
 	mrIID      int
 	unresolved string // "" | "true" | "false"
@@ -760,31 +778,28 @@ type mrCommentListOpts struct {
 func newRepoMRCommentListCmd() *cobra.Command {
 	o := &mrCommentListOpts{}
 	cmd := &cobra.Command{
-		Use:   "list <repository_id> <merge_request_iid>",
+		Use:   "list [repository_id] <merge_request_iid>",
 		Short: "List review discussions on a merge request (ListMergeRequestDiscussions)",
 		Long: `List the review discussions (code review comments) on a merge request.
 
-<repository_id> and <merge_request_iid> are both integers (numeric IDs).
+<merge_request_iid> is a positive integer. [repository_id] is optional —
+omit it to resolve the repo from the current directory's git remote.
 
 Simplest usage:
-    codearts-cli repo mr comment list 12345 7
+    codearts-cli repo mr comment list 7
 
 Filter / paginate:
-    codearts-cli repo mr comment list 12345 7 \
+    codearts-cli repo mr comment list 7 \
       --unresolved true --sort desc --limit 50
 
 API reference: https://support.huaweicloud.com/api-codeartsrepo/ListMergeRequestDiscussions.html`,
-		Args: cobra.ExactArgs(2),
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			v, err := ParseRepoID(args[0])
+			repoArg, iid, err := splitRepoIIDArgs(args)
 			if err != nil {
 				return err
 			}
-			o.repoID = v
-			iid, err := strconv.Atoi(args[1])
-			if err != nil || iid <= 0 {
-				return fmt.Errorf("merge_request_iid must be a positive integer, got %q", args[1])
-			}
+			o.repoArg = repoArg
 			o.mrIID = iid
 			return runMRCommentList(cmd, o)
 		},
@@ -804,6 +819,9 @@ func runMRCommentList(cmd *cobra.Command, o *mrCommentListOpts) error {
 		return err
 	}
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if o.repoID, err = resolveRepoID(cfg, o.repoArg); err != nil {
 		return err
 	}
 
