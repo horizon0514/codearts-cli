@@ -9,21 +9,32 @@ name: release
 # Release, so the Release must be created BEFORE npm publish — hence the
 # single ordered job below.
 #
-# Required repo secret: NPM_TOKEN (an npm automation token).
+# npm publishing uses GitHub OIDC trusted publishing; no npm token is required.
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: write # create the GitHub Release
+  id-token: write # authenticate to npm with OIDC
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-go@v5
         with:
@@ -31,7 +42,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
       # The tag (v0.8.0) must match package.json version (0.8.0), because
@@ -39,7 +50,7 @@ jobs:
       - name: Check tag matches package.json version
         run: |
           pkg=$(node -p "require('./package.json').version")
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           if [ "$pkg" != "$tag" ]; then
             echo "::error::tag v$tag does not match package.json version $pkg"
             exit 1
@@ -52,10 +63,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes \
-            || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release create "$RELEASE_TAG" dist/* --title "$RELEASE_TAG" --generate-notes \
+            || gh release upload "$RELEASE_TAG" dist/* --clobber
 
       - name: Publish to npm
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
