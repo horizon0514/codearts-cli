@@ -85,18 +85,18 @@ func (c *Client) RunPipeline(ctx context.Context, projectID, pipelineID string, 
 // All fields are optional; an empty body lists everything at the API's
 // default page size.
 type ListPipelinesRequest struct {
-	ProjectID  string   `json:"project_id,omitempty"`
-	ProjectIDs []string `json:"project_ids,omitempty"`
-	Name       string   `json:"name,omitempty"`
-	Status     []string `json:"status,omitempty"`
-	CreatorIDs []string `json:"creator_ids,omitempty"`
+	ProjectID   string   `json:"project_id,omitempty"`
+	ProjectIDs  []string `json:"project_ids,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Status      []string `json:"status,omitempty"`
+	CreatorIDs  []string `json:"creator_ids,omitempty"`
 	ExecutorIDs []string `json:"executor_ids,omitempty"`
-	StartTime  string   `json:"start_time,omitempty"`
-	EndTime    string   `json:"end_time,omitempty"`
-	Offset     int      `json:"offset,omitempty"`
-	Limit      int      `json:"limit,omitempty"`
-	SortKey    string   `json:"sort_key,omitempty"`
-	SortDir    string   `json:"sort_dir,omitempty"`
+	StartTime   string   `json:"start_time,omitempty"`
+	EndTime     string   `json:"end_time,omitempty"`
+	Offset      int      `json:"offset,omitempty"`
+	Limit       int      `json:"limit,omitempty"`
+	SortKey     string   `json:"sort_key,omitempty"`
+	SortDir     string   `json:"sort_dir,omitempty"`
 }
 
 // ListPipelines queries pipelines in a project.

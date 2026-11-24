@@ -99,7 +99,7 @@ type ListMRsOptions struct {
 }
 
 // ListRepositoryMergeRequests queries the merge requests of a repository.
-// Use the returned `iid` for the per-MR commands (show / comment).
+// Use the returned `iid` for the per-MR commands (show / merge / comment).
 //
 // Reference: https://support.huaweicloud.com/api-codeartsrepo/ListRepositoryMergeRequests.html
 // Endpoint:  GET /v4/repositories/{repository_id}/merge-requests
@@ -181,15 +181,15 @@ func (c *Client) ShowMergeRequestDetail(ctx context.Context, repositoryID, merge
 // For the long-tail optional fields (labels, milestone_id, squash,
 // work_item_ids, …), pass a free-form map to CreateMergeRequest instead.
 type CreateMRRequest struct {
-	Title                   string   `json:"title"`                                // required
-	SourceBranch            string   `json:"source_branch"`                        // required
-	TargetBranch            string   `json:"target_branch"`                        // required
+	Title                   string   `json:"title"`         // required
+	SourceBranch            string   `json:"source_branch"` // required
+	TargetBranch            string   `json:"target_branch"` // required
 	Description             string   `json:"description,omitempty"`
 	TargetRepositoryID      int      `json:"target_repository_id,omitempty"`
-	ReviewerIDs             string   `json:"reviewer_ids,omitempty"`               // comma-separated
-	AssigneeIDs             string   `json:"assignee_ids,omitempty"`               // comma-separated
-	ApprovalReviewerIDs     string   `json:"approval_reviewer_ids,omitempty"`      // comma-separated
-	ApprovalApproversIDs    string   `json:"approval_approvers_ids,omitempty"`     // comma-separated
+	ReviewerIDs             string   `json:"reviewer_ids,omitempty"`           // comma-separated
+	AssigneeIDs             string   `json:"assignee_ids,omitempty"`           // comma-separated
+	ApprovalReviewerIDs     string   `json:"approval_reviewer_ids,omitempty"`  // comma-separated
+	ApprovalApproversIDs    string   `json:"approval_approvers_ids,omitempty"` // comma-separated
 	MilestoneID             int      `json:"milestone_id,omitempty"`
 	ForceRemoveSourceBranch bool     `json:"force_remove_source_branch,omitempty"`
 	Squash                  bool     `json:"squash,omitempty"`
@@ -221,6 +221,72 @@ func (c *Client) CreateMergeRequest(ctx context.Context, repositoryID int, body 
 	return out, nil
 }
 
+// MergeMRRequest models the optional settings for merging an MR.
+type MergeMRRequest struct {
+	SquashCommitMessage string `json:"squash_commit_message,omitempty"`
+	Squash              bool   `json:"squash,omitempty"`
+	ForceMerge          bool   `json:"force_merge,omitempty"`
+}
+
+// MergeMergeRequest merges a merge request.
+//
+// Reference: https://support.huaweicloud.com/api-codeartsrepo/MergeMergeRequest.html
+// Endpoint:  PUT /v4/repositories/{repository_id}/merge-requests/{merge_request_iid}/merge
+func (c *Client) MergeMergeRequest(ctx context.Context, repositoryID, mergeRequestIID int, req *MergeMRRequest) (map[string]interface{}, error) {
+	if repositoryID <= 0 {
+		return nil, fmt.Errorf("repository_id must be a positive integer")
+	}
+	if mergeRequestIID <= 0 {
+		return nil, fmt.Errorf("merge_request_iid must be a positive integer")
+	}
+	if req == nil {
+		req = &MergeMRRequest{}
+	}
+	if req.SquashCommitMessage != "" && !req.Squash {
+		return nil, fmt.Errorf("squash_commit_message requires squash")
+	}
+	path := fmt.Sprintf("/v4/repositories/%d/merge-requests/%d/merge", repositoryID, mergeRequestIID)
+	out := map[string]interface{}{}
+	if err := c.Do(ctx, "PUT", c.RepoEndpoint(), path, nil, req, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpdateMRRequest models the editable fields of an MR. Pointer fields
+// distinguish an omitted flag from an explicitly empty or false value.
+type UpdateMRRequest struct {
+	Title                   *string `json:"title,omitempty"`
+	StateEvent              *string `json:"state_event,omitempty"`
+	Description             *string `json:"description,omitempty"`
+	ForceRemoveSourceBranch *bool   `json:"force_remove_source_branch,omitempty"`
+	Squash                  *bool   `json:"squash,omitempty"`
+	SquashCommitMessage     *string `json:"squash_commit_message,omitempty"`
+	OnlyAssigneeCanMerge    *bool   `json:"only_assignee_can_merge,omitempty"`
+}
+
+// UpdateMergeRequest updates a merge request's fields or state.
+//
+// Reference: https://support.huaweicloud.com/api-codeartsrepo/UpdateMergeRequest.html
+// Endpoint:  PUT /v4/repositories/{repository_id}/merge-requests/{merge_request_iid}
+func (c *Client) UpdateMergeRequest(ctx context.Context, repositoryID, mergeRequestIID int, req *UpdateMRRequest) (map[string]interface{}, error) {
+	if repositoryID <= 0 {
+		return nil, fmt.Errorf("repository_id must be a positive integer")
+	}
+	if mergeRequestIID <= 0 {
+		return nil, fmt.Errorf("merge_request_iid must be a positive integer")
+	}
+	if req == nil {
+		return nil, fmt.Errorf("request body is required")
+	}
+	path := fmt.Sprintf("/v4/repositories/%d/merge-requests/%d", repositoryID, mergeRequestIID)
+	out := map[string]interface{}{}
+	if err := c.Do(ctx, "PUT", c.RepoEndpoint(), path, nil, req, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CreateMergeRequestDiscussion creates a review discussion on a merge
 // request.
 //
@@ -238,7 +304,7 @@ func (c *Client) CreateMergeRequest(ctx context.Context, repositoryID int, body 
 // to post a line-level code comment (`position` has a nested structure).
 type CreateMRDiscussionRequest struct {
 	Body             string `json:"body"`
-	Severity         string `json:"severity,omitempty"`          // suggestion | minor | major | fatal
+	Severity         string `json:"severity,omitempty"` // suggestion | minor | major | fatal
 	AssigneeID       string `json:"assignee_id,omitempty"`
 	ReviewCategories string `json:"review_categories,omitempty"`
 	ReviewModules    string `json:"review_modules,omitempty"`

@@ -116,12 +116,12 @@ func (c *Client) ShowIssueDetail(ctx context.Context, projectID, issueID, issueT
 // plan_iteration, workload_man_day, …); for those, use CreateIssueRaw with
 // a free-form map instead.
 type CreateIssueRequest struct {
-	Title       string `json:"title"`               // required, ≤ 256 chars
-	Description string `json:"description"`         // required, ≤ 500000 chars
-	Category    string `json:"category"`            // required: RR|SF|IR|SR|AR|Task|Bug|US|Epic|FE
-	Assignee    string `json:"assignee"`            // required: 32-char user_id UUID
-	Status      string `json:"status,omitempty"`    // optional
-	Priority    string `json:"priority,omitempty"`  // optional
+	Title       string `json:"title"`              // required, ≤ 256 chars
+	Description string `json:"description"`        // required, ≤ 500000 chars
+	Category    string `json:"category"`           // required: RR|SF|IR|SR|AR|Task|Bug|US|Epic|FE
+	Assignee    string `json:"assignee"`           // required: 32-char user_id UUID
+	Status      string `json:"status,omitempty"`   // optional
+	Priority    string `json:"priority,omitempty"` // optional
 }
 
 // CreateIpdProjectIssue creates a new work item. Passing a nil body returns

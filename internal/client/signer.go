@@ -171,4 +171,3 @@ func CanonicalHeaders(req *http.Request) (string, string) {
 	}
 	return strings.Join(signed, ";"), block.String()
 }
-

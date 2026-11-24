@@ -1,7 +1,7 @@
 ---
 name: codearts-repo
 version: 0.1.3
-description: "CodeArts 代码托管：查询仓库列表（ListRepositories）、查询/创建合并请求（ListRepositoryMergeRequests / ShowMergeRequestDetail / CreateMergeRequest）、查询/创建 MR 检视意见（ListMergeRequestDiscussions / CreateMergeRequestDiscussion）、查询仓库成员（ListMembers）。当用户需要查看仓库、查/建 MR、查/发代码评审意见或查询仓库成员时使用。"
+description: "CodeArts 代码托管：查询仓库列表（ListRepositories）、查询/创建/修改/合入/关闭合并请求（ListRepositoryMergeRequests / ShowMergeRequestDetail / CreateMergeRequest / UpdateMergeRequest / MergeMergeRequest）、查询/创建 MR 检视意见（ListMergeRequestDiscussions / CreateMergeRequestDiscussion）、查询仓库成员（ListMembers）。当用户需要查看仓库、查/建/改/合入/关闭 MR、查/发代码评审意见或查询仓库成员时使用。"
 metadata:
   category: "devops"
   requires:
@@ -63,7 +63,7 @@ codearts-cli repo list --project-id <project_uuid> --page-index 2 --page-size 10
 
 **返回值**：`result.repositories` 数组，每条包含 `repository_id`（**整数**，用于 MR 操作）、`repository_name`、`ssh_url`、`https_url`、`web_url`。
 
-> **关键**：`repo list` 返回的 `repository_id` 就是 `repo mr list/show/create/comment` 需要的参数。
+> **关键**：`repo list` 返回的 `repository_id` 就是 `repo mr list/show/create/update/merge/close/reopen/comment` 需要的参数。
 
 ## 重要：repository_id 是整数
 
@@ -78,7 +78,7 @@ CLI 会**严格校验**：传入 UUID 会直接报错（不会静默截断）。
 
 ### repo mr list
 
-查询仓库的合并请求列表。返回的 `iid` 用于 `repo mr show` / `repo mr comment` 子命令。
+查询仓库的合并请求列表。返回的 `iid` 用于 `repo mr show` / `repo mr merge` / `repo mr comment` 子命令。
 
 ```bash
 # 默认按创建时间倒序
@@ -159,6 +159,53 @@ codearts-cli repo mr create <repo_id> --body-file mr.json
 *使用 `--body-json` / `--body-file` 时不需要这些 flag。
 
 **返回值**包含 `iid`（MR 编号，用于后续 `repo mr comment`）和 `web_url`（控制台链接）。
+
+### repo mr merge
+
+合入合并请求。
+
+```bash
+# 普通合入
+codearts-cli repo mr merge <repo_id> <mr_iid>
+
+# 在仓库工作目录中可省略 repo_id
+codearts-cli repo mr merge <mr_iid>
+
+# Squash 合入
+codearts-cli repo mr merge <repo_id> <mr_iid> \
+  --squash --squash-message "feat: combined changes"
+```
+
+**API 参考**: [MergeMergeRequest](https://support.huaweicloud.com/api-codeartsrepo/MergeMergeRequest.html)
+
+| Flag | 说明 |
+| --- | --- |
+| `--squash` | 压缩合并 |
+| `--squash-message` | 压缩合并提交信息（需配合 `--squash`） |
+| `--force-merge` | 强制合入（需具备相应权限，默认关闭） |
+| `--dry-run` | 预览请求，不实际合入 |
+
+### repo mr update / close / reopen
+
+修改 MR 标题、描述和设置，或关闭 / 重开 MR。
+
+```bash
+# 修改标题、描述（描述传 "" 可清空）
+codearts-cli repo mr update <repo_id> <mr_iid> \
+  --title "feat: revised" --description "New description"
+
+# 合并后删除源分支、Squash、仅合并人可合并
+codearts-cli repo mr update <repo_id> <mr_iid> \
+  --force-remove-source=true --squash=false --only-assignee-merge=false
+
+# 关闭 / 重开
+codearts-cli repo mr close <repo_id> <mr_iid>
+codearts-cli repo mr reopen <repo_id> <mr_iid>
+```
+
+**API 参考**: [UpdateMergeRequest](https://support.huaweicloud.com/api-codeartsrepo/UpdateMergeRequest.html)
+
+布尔设置必须显式传 `true` 或 `false`；未传的字段保持不变。所有命令支持 `--dry-run`。
 
 ### repo mr comment list
 
@@ -276,4 +323,7 @@ codearts-cli repo mr comment add 8147520 $MR_IID --body "请补单测" --severit
 # 4. 查 MR 列表 / 读检视意见
 codearts-cli repo mr list 8147520 --state opened
 codearts-cli repo mr comment list 8147520 $MR_IID
+
+# 5. 合入 MR（请先确认评审、流水线和合入条件均满足）
+codearts-cli repo mr merge 8147520 $MR_IID
 ```

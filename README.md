@@ -38,6 +38,9 @@
 | 🔀 代码托管 | `repo mr list`         | ListRepositoryMergeRequests        | 查询合并请求列表         |
 | 🔀 代码托管 | `repo mr show`         | ShowMergeRequestDetail             | 查询合并请求详情         |
 | 🔀 代码托管 | `repo mr create`       | CreateMergeRequest                 | 创建合并请求             |
+| 🔀 代码托管 | `repo mr merge`        | MergeMergeRequest                  | 合入合并请求             |
+| 🔀 代码托管 | `repo mr update`       | UpdateMergeRequest                 | 修改 MR 标题、描述和设置 |
+| 🔀 代码托管 | `repo mr close/reopen` | UpdateMergeRequest                 | 关闭 / 重开合并请求      |
 | 🔀 代码托管 | `repo mr comment list` | ListMergeRequestDiscussions        | 查询 MR 检视意见列表     |
 | 🔀 代码托管 | `repo mr comment add`  | CreateMergeRequestDiscussion       | 创建 MR 检视意见         |
 | 🔀 代码托管 | `repo member list`     | ListMembers                        | 查询仓库成员列表         |
@@ -45,6 +48,8 @@
 | 🛠️ 编译构建 | `build run`          | ExecuteJob                         | 触发构建                 |
 | 🛠️ 编译构建 | `build stop`         | StopTheJob                         | 停止运行中的构建         |
 | 🛠️ 编译构建 | `build status`       | ShowJobStepStatus                  | 查询构建任务步骤状态     |
+
+通用签名请求、MR 变更与审批、分支、流水线运行、部署、制品及附件命令见 [完整能力指南](docs/capabilities.md)。
 
 > † `CreateIssueComment` / `ListIssueComments` 未在华为云公开 API 文档中收录，从控制台 UI 反推并端到端验证。
 
@@ -445,6 +450,52 @@ codearts-cli repo mr create 8147520 \
 | `--work-item` | 关联工作项 ID（可重复） |
 | `--squash` / `--force-remove-source` | 合并选项 |
 | `--body-json` / `--body-file` | 完整 JSON body |
+
+#### `repo mr merge <repo_id> <mr_iid>` — 合入合并请求
+
+```bash
+# 普通合入
+codearts-cli repo mr merge 8147520 16
+
+# Squash 合入
+codearts-cli repo mr merge 8147520 16 --squash --squash-message "feat: x"
+
+# 在仓库工作目录中可省略 repo_id
+codearts-cli repo mr merge 16
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `--squash` / `--squash-message` | Squash 合入及提交信息（提交信息需配合 `--squash`） |
+| `--force-merge` | 强制合入（需具备相应权限，默认关闭） |
+| `--dry-run` | 预览请求，不实际合入 |
+
+#### `repo mr update <repo_id> <mr_iid>` — 修改合并请求
+
+```bash
+# 修改标题和描述；传空字符串可清空描述
+codearts-cli repo mr update 8147520 16 --title "feat: revised" --description "New description"
+
+# 修改截图中的三个设置（布尔值需显式写 true / false）
+codearts-cli repo mr update 8147520 16 \
+  --force-remove-source=true --squash=false --only-assignee-merge=false
+
+# 关闭 / 重开（也可使用快捷命令）
+codearts-cli repo mr update 8147520 16 --state-event close
+codearts-cli repo mr close 8147520 16
+codearts-cli repo mr reopen 8147520 16
+```
+
+| Flag | 说明 |
+| --- | --- |
+| `--title` | 新标题（不能为空） |
+| `--description` | 新描述，传 `""` 可清空 |
+| `--state-event` | `close` / `reopen` |
+| `--force-remove-source` | 合并后删除源分支：`true` / `false` |
+| `--squash` / `--squash-message` | Squash 合入及提交信息 |
+| `--only-assignee-merge` | 仅合并人可合并：`true` / `false` |
+
+以上设置均按需传递；不传则保持不变，`--dry-run` 可预览请求。
 
 #### `repo mr comment list <repo_id> <mr_iid>` — 查询检视意见列表
 

@@ -23,6 +23,9 @@ func newPipelineCmd() *cobra.Command {
 	cmd.AddCommand(newPipelineRunCmd())
 	cmd.AddCommand(newPipelineStopCmd())
 	cmd.AddCommand(newPipelineStatusCmd())
+	for _, extra := range newPipelineExtraCmds() {
+		cmd.AddCommand(extra)
+	}
 	return cmd
 }
 

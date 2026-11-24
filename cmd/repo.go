@@ -38,6 +38,8 @@ func newRepoCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newRepoListCmd())
 	cmd.AddCommand(newRepoMRCmd())
+	cmd.AddCommand(newRepoBranchCmd())
+	cmd.AddCommand(newRepoItemCmd())
 	cmd.AddCommand(newRepoMemberCmd())
 	return cmd
 }
@@ -196,7 +198,7 @@ func newRepoListCmd() *cobra.Command {
 from the current directory's git remote.
 
 The response includes each repo's numeric repository_id — use that for
-the repo mr (list/show/create/comment) commands.
+the repo mr (list/show/create/merge/comment) commands.
 
 EXAMPLES:
     # List all repos
@@ -273,6 +275,15 @@ func newRepoMRCmd() *cobra.Command {
 	cmd.AddCommand(newRepoMRListCmd())
 	cmd.AddCommand(newRepoMRShowCmd())
 	cmd.AddCommand(newRepoMRCreateCmd())
+	cmd.AddCommand(newRepoMRMergeCmd())
+	cmd.AddCommand(newRepoMRUpdateCmd())
+	cmd.AddCommand(newRepoMRStateCmd("close"))
+	cmd.AddCommand(newRepoMRStateCmd("reopen"))
+	cmd.AddCommand(newRepoMRResourceCmd("changes", "GET", "/changes", "List merge request changes", false))
+	cmd.AddCommand(newRepoMRResourceCmd("commits", "GET", "/commits", "List merge request commits", false))
+	cmd.AddCommand(newRepoMRResourceCmd("ci", "GET", "/actual-head-pipeline", "Show the latest pipeline for a merge request", false))
+	cmd.AddCommand(newRepoMRResourceCmd("approve", "PUT", "/approval", "Submit or pass merge request approval", true))
+	cmd.AddCommand(newRepoMRResourceCmd("review", "PUT", "/approval-review", "Submit merge request review", true))
 	cmd.AddCommand(newRepoMRCommentCmd())
 	return cmd
 }
@@ -303,7 +314,7 @@ func newRepoMRListCmd() *cobra.Command {
 
 <repository_id> is the numeric repository ID (int), not a UUID. Omit it to
 resolve the repo from the current directory's git remote. The returned "iid"
-is what the per-MR commands (repo mr show / repo mr comment) expect.
+is what the per-MR commands (repo mr show / repo mr merge / repo mr comment) expect.
 
 Simplest usage (inside a CodeArts repo working tree):
     codearts-cli repo mr list
@@ -477,6 +488,8 @@ func newRepoMRCommentCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newRepoMRCommentListCmd())
 	cmd.AddCommand(newRepoMRCommentAddCmd())
+	cmd.AddCommand(newRepoMRCommentUpdateCmd())
+	cmd.AddCommand(newRepoMRCommentDeleteCmd())
 	return cmd
 }
 
@@ -636,6 +649,248 @@ func runMRCreate(cmd *cobra.Command, o *mrCreateOpts) error {
 		return err
 	}
 	output.Successf(cmd.ErrOrStderr(), "Merge request created on repo %d", o.repoID)
+	output.PrintJSON(cmd.OutOrStdout(), resp)
+	return nil
+}
+
+// ----------------------- repo mr merge -----------------------
+
+type mrMergeOpts struct {
+	repoArg             string
+	repoID              int
+	mrIID               int
+	squash              bool
+	squashCommitMessage string
+	forceMerge          bool
+	dryRun              bool
+}
+
+func newRepoMRMergeCmd() *cobra.Command {
+	o := &mrMergeOpts{}
+	cmd := &cobra.Command{
+		Use:   "merge [repository_id] <merge_request_iid>",
+		Short: "Merge a merge request (MergeMergeRequest API)",
+		Long: `Merge a merge request.
+
+<merge_request_iid> is a positive integer. [repository_id] is optional —
+omit it to resolve the repo from the current directory's git remote.
+
+    codearts-cli repo mr merge 7            # inside a repo working tree
+    codearts-cli repo mr merge 12345 7      # explicit repo id
+    codearts-cli repo mr merge 7 --squash --squash-message "feat: combined changes"
+
+API reference: https://support.huaweicloud.com/api-codeartsrepo/MergeMergeRequest.html`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			repoArg, iid, err := splitRepoIIDArgs(args)
+			if err != nil {
+				return err
+			}
+			o.repoArg = repoArg
+			o.mrIID = iid
+			return runMRMerge(cmd, o)
+		},
+	}
+	cmd.Flags().BoolVar(&o.squash, "squash", false, "Squash commits when merging")
+	cmd.Flags().StringVar(&o.squashCommitMessage, "squash-message", "", "Squash commit message (only with --squash)")
+	cmd.Flags().BoolVar(&o.forceMerge, "force-merge", false, "Force merge even when merge conditions are not met (requires permission)")
+	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "Print the resolved request and exit")
+	return cmd
+}
+
+func runMRMerge(cmd *cobra.Command, o *mrMergeOpts) error {
+	cfg, err := core.Load()
+	if err != nil {
+		return err
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if o.repoID, err = resolveRepoID(cfg, o.repoArg); err != nil {
+		return err
+	}
+	if o.squashCommitMessage != "" && !o.squash {
+		return fmt.Errorf("--squash-message requires --squash")
+	}
+	body := &client.MergeMRRequest{
+		Squash:              o.squash,
+		SquashCommitMessage: o.squashCommitMessage,
+		ForceMerge:          o.forceMerge,
+	}
+	if o.dryRun {
+		output.DryRunf(cmd.ErrOrStderr(), "request preview (not sent)")
+		output.PrintJSON(cmd.OutOrStdout(), map[string]interface{}{
+			"method":            "PUT",
+			"path":              fmt.Sprintf("/v4/repositories/%d/merge-requests/%d/merge", o.repoID, o.mrIID),
+			"repository_id":     o.repoID,
+			"merge_request_iid": o.mrIID,
+			"body":              body,
+		})
+		return nil
+	}
+	cli, err := client.New(cfg)
+	if err != nil {
+		return err
+	}
+	resp, err := cli.MergeMergeRequest(context.Background(), o.repoID, o.mrIID, body)
+	if err != nil {
+		return err
+	}
+	output.Successf(cmd.ErrOrStderr(), "Merge request !%d merged on repo %d", o.mrIID, o.repoID)
+	output.PrintJSON(cmd.OutOrStdout(), resp)
+	return nil
+}
+
+// ----------------------- repo mr update / close / reopen -----------------------
+
+type mrUpdateOpts struct {
+	repoArg             string
+	repoID              int
+	mrIID               int
+	title               string
+	description         string
+	stateEvent          string
+	forceRemoveSource   string
+	squash              string
+	squashCommitMessage string
+	onlyAssigneeMerge   string
+	dryRun              bool
+}
+
+func newRepoMRUpdateCmd() *cobra.Command {
+	o := &mrUpdateOpts{}
+	cmd := &cobra.Command{
+		Use:   "update [repository_id] <merge_request_iid>",
+		Short: "Update a merge request (UpdateMergeRequest API)",
+		Long: `Update a merge request's title, description, settings, or state.
+
+At least one update flag is required. Boolean settings accept true or false.
+
+    codearts-cli repo mr update 12345 7 --title "feat: revised" --description "New description"
+    codearts-cli repo mr update 7 --force-remove-source=false --squash=true
+    codearts-cli repo mr update 7 --only-assignee-merge=true
+
+API reference: https://support.huaweicloud.com/api-codeartsrepo/UpdateMergeRequest.html`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			repoArg, iid, err := splitRepoIIDArgs(args)
+			if err != nil {
+				return err
+			}
+			o.repoArg = repoArg
+			o.mrIID = iid
+			return runMRUpdate(cmd, o, "")
+		},
+	}
+	cmd.Flags().StringVar(&o.title, "title", "", "New MR title")
+	cmd.Flags().StringVar(&o.description, "description", "", "New MR description")
+	cmd.Flags().StringVar(&o.stateEvent, "state-event", "", "State transition: close | reopen")
+	cmd.Flags().StringVar(&o.forceRemoveSource, "force-remove-source", "", "Delete source branch after merge: true | false")
+	cmd.Flags().StringVar(&o.squash, "squash", "", "Squash commits on merge: true | false")
+	cmd.Flags().StringVar(&o.squashCommitMessage, "squash-message", "", "Squash commit message")
+	cmd.Flags().StringVar(&o.onlyAssigneeMerge, "only-assignee-merge", "", "Restrict merge to assignees: true | false")
+	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "Print the resolved request and exit")
+	return cmd
+}
+
+func newRepoMRStateCmd(state string) *cobra.Command {
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   state + " [repository_id] <merge_request_iid>",
+		Short: strings.ToUpper(state[:1]) + state[1:] + " a merge request",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			repoArg, iid, err := splitRepoIIDArgs(args)
+			if err != nil {
+				return err
+			}
+			o := &mrUpdateOpts{repoArg: repoArg, mrIID: iid, dryRun: dryRun}
+			return runMRUpdate(cmd, o, state)
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print the resolved request and exit")
+	return cmd
+}
+
+func optionalBoolFlag(cmd *cobra.Command, name, value string) (*bool, error) {
+	if !cmd.Flags().Changed(name) {
+		return nil, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return nil, fmt.Errorf("--%s must be true or false", name)
+	}
+	return &parsed, nil
+}
+
+func runMRUpdate(cmd *cobra.Command, o *mrUpdateOpts, state string) error {
+	cfg, err := core.Load()
+	if err != nil {
+		return err
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if o.repoID, err = resolveRepoID(cfg, o.repoArg); err != nil {
+		return err
+	}
+	body := &client.UpdateMRRequest{}
+	if state != "" {
+		body.StateEvent = &state
+	} else {
+		if cmd.Flags().Changed("title") {
+			if strings.TrimSpace(o.title) == "" {
+				return fmt.Errorf("--title cannot be empty")
+			}
+			body.Title = &o.title
+		}
+		if cmd.Flags().Changed("description") {
+			body.Description = &o.description
+		}
+		if cmd.Flags().Changed("state-event") {
+			if o.stateEvent != "close" && o.stateEvent != "reopen" {
+				return fmt.Errorf("--state-event must be close or reopen")
+			}
+			body.StateEvent = &o.stateEvent
+		}
+		if body.ForceRemoveSourceBranch, err = optionalBoolFlag(cmd, "force-remove-source", o.forceRemoveSource); err != nil {
+			return err
+		}
+		if body.Squash, err = optionalBoolFlag(cmd, "squash", o.squash); err != nil {
+			return err
+		}
+		if cmd.Flags().Changed("squash-message") {
+			body.SquashCommitMessage = &o.squashCommitMessage
+		}
+		if body.OnlyAssigneeCanMerge, err = optionalBoolFlag(cmd, "only-assignee-merge", o.onlyAssigneeMerge); err != nil {
+			return err
+		}
+		if body.Title == nil && body.Description == nil && body.StateEvent == nil &&
+			body.ForceRemoveSourceBranch == nil && body.Squash == nil &&
+			body.SquashCommitMessage == nil && body.OnlyAssigneeCanMerge == nil {
+			return fmt.Errorf("at least one update flag is required")
+		}
+	}
+	if o.dryRun {
+		output.DryRunf(cmd.ErrOrStderr(), "request preview (not sent)")
+		output.PrintJSON(cmd.OutOrStdout(), map[string]interface{}{
+			"method":            "PUT",
+			"path":              fmt.Sprintf("/v4/repositories/%d/merge-requests/%d", o.repoID, o.mrIID),
+			"repository_id":     o.repoID,
+			"merge_request_iid": o.mrIID,
+			"body":              body,
+		})
+		return nil
+	}
+	cli, err := client.New(cfg)
+	if err != nil {
+		return err
+	}
+	resp, err := cli.UpdateMergeRequest(context.Background(), o.repoID, o.mrIID, body)
+	if err != nil {
+		return err
+	}
+	output.Successf(cmd.ErrOrStderr(), "Merge request !%d updated on repo %d", o.mrIID, o.repoID)
 	output.PrintJSON(cmd.OutOrStdout(), resp)
 	return nil
 }

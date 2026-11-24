@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,6 +27,8 @@ const (
 	subProjectMan = "projectman"
 	subRepo       = "codehub"
 	subBuild      = "cloudbuild"
+	subDeploy     = "clouddeploy"
+	subArtifact   = "codeartsartifact"
 )
 
 // serviceHost builds the signing hostname for a service in the given region.
@@ -104,6 +108,89 @@ func (c *Client) RepoEndpoint() string {
 // BuildEndpoint returns the signing-time base URL for CodeArts Build (CodeCI).
 func (c *Client) BuildEndpoint() string {
 	return "https://" + serviceHost(subBuild, c.cfg.Region)
+}
+
+// ServiceEndpoint maps a CLI service name to its fixed Huawei signing host.
+// Arbitrary URLs are deliberately not accepted by the generic API command.
+func (c *Client) ServiceEndpoint(service string) (string, error) {
+	switch service {
+	case "repo":
+		return c.RepoEndpoint(), nil
+	case "pipeline":
+		return c.PipelineEndpoint(), nil
+	case "issue":
+		return c.ProjectManEndpoint(), nil
+	case "build":
+		return c.BuildEndpoint(), nil
+	case "deploy":
+		return "https://" + serviceHost(subDeploy, c.cfg.Region), nil
+	case "artifact":
+		return "https://" + serviceHost(subArtifact, c.cfg.Region), nil
+	default:
+		return "", fmt.Errorf("unsupported service %q (choose repo, pipeline, issue, build, deploy, or artifact)", service)
+	}
+}
+
+// RawAPI sends a signed JSON request to a built-in CodeArts service.
+func (c *Client) RawAPI(ctx context.Context, service, method, path string, query url.Values, body interface{}) (interface{}, error) {
+	endpoint, err := c.ServiceEndpoint(service)
+	if err != nil {
+		return nil, err
+	}
+	var out interface{}
+	if err := c.Do(ctx, method, endpoint, path, query, body, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UploadIssueAttachment uploads and attaches one file to a work item.
+func (c *Client) UploadIssueAttachment(ctx context.Context, projectID, issueID string, file *os.File) (interface{}, error) {
+	var requestBody bytes.Buffer
+	writer := multipart.NewWriter(&requestBody)
+	part, err := writer.CreateFormFile("attachment", filepath.Base(file.Name()))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(part, file); err != nil {
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	path := fmt.Sprintf("/v1/ipdprojectservice/projects/%s/issues/%s/attachments/upload", url.PathEscape(projectID), url.PathEscape(issueID))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.ProjectManEndpoint()+path, bytes.NewReader(requestBody.Bytes()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "codearts-cli/0.1")
+	if err := c.signer.Sign(req, requestBody.Bytes()); err != nil {
+		return nil, err
+	}
+	if err := c.routeTransport(req); err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		return nil, &APIError{Status: resp.Status, StatusCode: resp.StatusCode, Body: responseBody}
+	}
+	var out interface{}
+	if len(responseBody) > 0 {
+		if err := json.Unmarshal(responseBody, &out); err != nil {
+			return nil, fmt.Errorf("decode upload response: %w", err)
+		}
+	}
+	return out, nil
 }
 
 // Do builds, signs, and sends a request to the given endpoint+path and

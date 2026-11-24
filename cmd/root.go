@@ -39,6 +39,9 @@ QUICK START:
 
     # 5. 代码托管 (CodeArts Repo)
     codearts-cli repo mr create  <repo_id> --title "..." --source feat/x --target main
+    codearts-cli repo mr merge   <repo_id> <mr_iid>
+    codearts-cli repo mr update  <repo_id> <mr_iid> --title "..." --description "..."
+    codearts-cli repo mr close   <repo_id> <mr_iid>
     codearts-cli repo mr comment <repo_id> <mr_iid> --body "LGTM"
     codearts-cli repo member list <repo_id>
 
@@ -65,10 +68,13 @@ func Execute() int {
 	}
 
 	root.AddCommand(newConfigCmd())
+	root.AddCommand(newAPICmd())
 	root.AddCommand(newPipelineCmd())
 	root.AddCommand(newIssueCmd())
 	root.AddCommand(newRepoCmd())
 	root.AddCommand(newBuildCmd())
+	root.AddCommand(newDeployCmd())
+	root.AddCommand(newArtifactCmd())
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)

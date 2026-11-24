@@ -36,6 +36,7 @@ func newIssueCmd() *cobra.Command {
 	cmd.AddCommand(newIssueMembersCmd())
 	cmd.AddCommand(newIssueStatusesCmd())
 	cmd.AddCommand(newIssueCommentCmd())
+	cmd.AddCommand(newIssueAttachmentCmd())
 	return cmd
 }
 
@@ -727,11 +728,11 @@ func ExtractStringFromResp(resp map[string]interface{}, key string) string {
 // ----------------------- issue batch-update -----------------------
 
 type issueBatchOpts struct {
-	ids          []string
-	category     string
-	attribute    string
+	ids           []string
+	category      string
+	attribute     string
 	attributeFile string
-	dryRun       bool
+	dryRun        bool
 }
 
 func newIssueBatchUpdateCmd() *cobra.Command {
