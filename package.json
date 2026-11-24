@@ -1,6 +1,6 @@
 {
   "name": "@horizon0514/codearts-cli",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "CLI for Huawei Cloud CodeArts — pipeline, issue, and repo operations with AK/SK signing",
   "bin": {
     "codearts-cli": "scripts/run.js"
@@ -29,6 +29,7 @@
     "scripts/install.js",
     "scripts/run.js",
     "skills/",
+    "docs/",
     "README.md",
     "LICENSE"
   ]
